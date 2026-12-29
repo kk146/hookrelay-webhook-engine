@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>HookRelay: Webhook Engine — Kokila Mishra</title>
+  <style>
+  *, *::before, *::after { box-sizing: border-box; }
+  body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background: #f7f0e8; color: #30211e; line-height: 1.5; }
+  header { background: linear-gradient(135deg, #30211e, #551f36); color: #f7f0e8; padding: 2.5rem 1.25rem; text-align: center; border-bottom: 3px solid #d6b77a; }
+  .pill { display: inline-block; font: 600 0.72rem ui-monospace, monospace; letter-spacing: 0.18em; text-transform: uppercase; color: #d6b77a; border: 1px solid #d6b77a88; padding: 0.25rem 0.85rem; border-radius: 999px; }
+  h1 { font-family: Georgia, serif; font-style: italic; font-size: clamp(1.9rem, 4.5vw, 3rem); margin: 0.65rem 0 0.35rem; }
+  header p { margin: 0 auto; max-width: 640px; color: #e8c8cc; font-size: 0.95rem; }
+  .links { margin-top: 1rem; display: flex; justify-content: center; flex-wrap: wrap; gap: 0.6rem; }
+  .links a { color: #30211e; background: #d6b77a; text-decoration: none; font-weight: 600; font-size: 0.84rem; padding: 0.45rem 1rem; border-radius: 999px; }
+  .links a.alt { background: transparent; color: #f7f0e8; border: 1px solid #d6b77a; }
+  main { max-width: 960px; margin: 0 auto; padding: 2rem 1.25rem 3.5rem; display: grid; gap: 1.25rem; }
+  .card { background: #fffdf9; border: 1px solid #d6b77a99; border-radius: 1rem; padding: 1.25rem 1.4rem; }
+  h2 { font-family: Georgia, serif; color: #551f36; margin: 0 0 0.6rem; font-size: 1.35rem; }
+  .row { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: center; }
+  input, select { font: inherit; padding: 0.5rem 0.75rem; border-radius: 0.6rem; border: 1px solid #c58f9b; background: #fff; }
+  button { font: inherit; font-weight: 600; background: #551f36; color: #f7f0e8; border: 1px solid #d6b77a; border-radius: 999px; padding: 0.5rem 1.1rem; cursor: pointer; }
+  button.sec { background: #e8c8cc; color: #30211e; }
+  pre { background: #1c110d; color: #f7f0e8; padding: 0.9rem; border-radius: 0.75rem; overflow-x: auto; font-size: 0.82rem; margin: 0.6rem 0 0; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 0.8rem; }
+  .stat { background: #f3e9dd; border: 1px solid #d6b77a; border-radius: 0.8rem; padding: 0.85rem; }
+  .stat strong { display: block; font-size: 1.4rem; color: #551f36; }
+  footer { text-align: center; padding: 1rem; font-size: 0.82rem; color: #5a4640; }
+  .note { font-size: 0.8rem; color: #6c534c; margin-top: 0.5rem; }
+</style>
+</head>
+<body>
+  <header>
+    <span class="pill">CASE #005 · Backend & Cloud Demo</span>
+    <h1>HookRelay: Webhook Engine</h1>
+    <p>Interactive simulator of HMAC-SHA256 signing, idempotency keys, exponential backoff retries & DLQ replay.</p>
+    <div class="links">
+      <a href="https://github.com/kk146/hookrelay-webhook-engine" target="_blank" rel="noreferrer noopener">GitHub Repo</a>
+      <a class="alt" href="https://the-developer-hotline.vercel.app/projects/hookrelay-webhook-engine" target="_blank" rel="noreferrer noopener">3D Case Study</a>
+      <a class="alt" href="https://the-developer-hotline.vercel.app" target="_blank" rel="noreferrer noopener">Portfolio Home</a>
+    </div>
+  </header>
+  <main>
+    <section class="card">
+      <h2>Send Webhook Event</h2>
+      <div class="row">
+        <input id="key" value="evt_101" placeholder="Idempotency Key" />
+        <select id="mode"><option value="recover">Fail twice, then 200 OK</option><option value="fail">Always fail (Dead Letter)</option><option value="ok">Instant 200 OK</option></select>
+        <button id="send">Dispatch Webhook</button>
+        <button class="sec" id="replay">Replay DLQ</button>
+      </div>
+      <pre id="out"></pre>
+    </section>
+    </main>
+  <footer>Built by Kokila Mishra · Interactive browser demo (runs client-side with zero fabricated production metrics)</footer>
+  <script type="module">
+    const seen = new Set();
+    const dlq = [];
+    const backoff = (a) => Math.min(30000, 500 * (2 ** (a - 1)));
+    async function sign(text) {
+      const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('secret:' + text));
+      return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('').slice(0, 32);
+    }
+    document.getElementById('send').onclick = async () => {
+      const key = document.getElementById('key').value.trim() || 'evt_1';
+      const mode = document.getElementById('mode').value;
+      if (seen.has(key)) {
+        document.getElementById('out').textContent = JSON.stringify({ idempotencyKey: key, duplicate: true, skipped: true }, null, 2);
+        return;
+      }
+      seen.add(key);
+      const sig = await sign(key);
+      const attempts = [];
+      let delivered = false;
+      for (let i = 1; i <= 3; i++) {
+        const status = mode === 'ok' ? 200 : mode === 'recover' && i === 3 ? 200 : 503;
+        attempts.push({ attempt: i, status, backoffMs: status === 200 ? 0 : backoff(i) });
+        if (status === 200) { delivered = true; break; }
+      }
+      if (!delivered) dlq.push(key);
+      document.getElementById('out').textContent = JSON.stringify({ idempotencyKey: key, signature: sig, delivered, dlqCount: dlq.length, attempts }, null, 2);
+    };
+    document.getElementById('replay').onclick = () => {
+      const count = dlq.length;
+      dlq.forEach((k) => seen.delete(k));
+      dlq.length = 0;
+      document.getElementById('out').textContent = JSON.stringify({ replayedFromDLQ: count, status: 'ready to re-dispatch' }, null, 2);
+    };
+    </script>
+</body>
+</html>
